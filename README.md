@@ -1,4 +1,28 @@
-# Linux LUKS Configuration
+# Linux LUKS Configuration — LUKS provisioning installer
+
+[![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_luks_configuration)](https://github.com/mikaeltorni/linux_luks_configuration/commits/master)
+[![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_luks_configuration)](https://github.com/mikaeltorni/linux_luks_configuration/graphs/commit-activity)
+[![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_luks_configuration)](https://github.com/mikaeltorni/linux_luks_configuration/issues)
+
+Linux LUKS Configuration is a LUKS provisioning installer that provides opt-in encryption tools and explicit device confirmation for Ubuntu administrators.
+
+Use `cryptsetup_tools` when you need the tools. Evaluate encrypted-volume provisioning on a disposable VM disk with verified backups and the device checks below.
+
+[Installation guide](#disposable-vm-usage) · [MT Stack project guide](https://github.com/mikaeltorni/mt_stack#related-linux-setup-projects) · [FAQ](#frequently-asked-questions) · [MIT License](LICENSE.md)
+
+## Inspect the installer components
+
+In a disposable Ubuntu VM, list the installer components and their defaults.
+
+```bash
+git clone https://github.com/mikaeltorni/linux_luks_configuration.git
+cd linux_luks_configuration
+bash install.sh --list-components
+```
+
+The catalog gives the component ID, label, and default state for each selection.
+
+![Terminal output from the installer query, showing component IDs, labels and default states.](docs/component-catalog.png)
 
 This project provides scripts for configuring Linux Unified Key Setup (LUKS)
 disk encryption. Disk-encryption operations can permanently destroy data,
@@ -65,6 +89,28 @@ It expects the disposable guest hostname and cloud-init instance ID
 `mtstack-luks-fixture`, and Ubuntu package access. It exercises default-off
 selection, required consent, detection, reconfiguring a closed volume, and
 receipt removal while checking that the volume data survives.
+
+## Frequently asked questions
+
+### What is enabled by default?
+
+Both installer components are off by default. A default run therefore leaves the test disk unchanged.
+
+### How do I inspect the LUKS installer safely?
+
+Use the component query in a disposable Ubuntu VM. It lists the tooling and encrypted-volume components without selecting a device.
+
+### Can I install only cryptsetup tools?
+
+Select the `cryptsetup_tools` component to request LUKS tooling. The `encrypted_volume` component is a separate selection.
+
+### Which disk does encrypted-volume provisioning use?
+
+Provisioning requires an explicit target block device and an exact confirmation of that same device. Test against an attached disposable VM disk and verify backups before any operation that can format data.
+
+### Does uninstalling erase an encrypted volume?
+
+The installer can clear its component receipt. Volume removal and recovery remain deliberate administrator operations outside that uninstall path.
 
 ## Disclaimer
 
