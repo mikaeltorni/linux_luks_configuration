@@ -1,5 +1,7 @@
 # Linux LUKS Configuration — LUKS provisioning installer
 
+This repository is part of [Mt_stack](https://github.com/mikaeltorni/mt_stack), a collection of independent Linux setup projects.
+
 [![Last commit](https://img.shields.io/github/last-commit/mikaeltorni/linux_luks_configuration)](https://github.com/mikaeltorni/linux_luks_configuration/commits/master)
 [![Commit activity](https://img.shields.io/github/commit-activity/m/mikaeltorni/linux_luks_configuration)](https://github.com/mikaeltorni/linux_luks_configuration/graphs/commit-activity)
 [![Issues](https://img.shields.io/github/issues/mikaeltorni/linux_luks_configuration)](https://github.com/mikaeltorni/linux_luks_configuration/issues)
