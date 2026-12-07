@@ -6,18 +6,28 @@
 # a new container. Existing signatures require the additional explicit
 # LUKS_ALLOW_WIPE_SIGNATURES=YES acknowledgement.
 
-# luks_prompt_passphrase - Collect the LUKS passphrase once, up front, into the
-# LUKS_PASSPHRASE environment variable. The volume step then formats/opens the
-# device non-interactively (cryptsetup --key-file -), so a passphrase prompt
-# never appears mid-install when stdin is detached under the master installer.
-# No-op when LUKS_PASSPHRASE is already set; errors when no terminal is available.
+# luks_prompt_passphrase - Collect the LUKS passphrase once, up front, into a
+# mode-0600 file named by LUKS_PASSPHRASE_FILE (a plain shell variable, never
+# exported). The passphrase must not travel through the process environment:
+# /proc/<pid>/environ exposes exported variables to every same-user process and
+# to child processes. The volume step then formats/opens the device
+# non-interactively (cryptsetup --key-file - fed from that file), so a passphrase
+# prompt never appears mid-install when stdin is detached under the master
+# installer. No-op when LUKS_PASSPHRASE_FILE already names a readable file;
+# errors when no terminal is available.
 luks_prompt_passphrase() {
-  [ -n "${LUKS_PASSPHRASE:-}" ] && return 0
-  if [ ! -t 0 ] || [ ! -t 1 ]; then
-    msg "ERROR: LUKS passphrase required; set LUKS_PASSPHRASE or run on a terminal"
+  if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
+    if [ -r "$LUKS_PASSPHRASE_FILE" ]; then
+      return 0
+    fi
+    msg "ERROR: LUKS_PASSPHRASE_FILE is not a readable file: $LUKS_PASSPHRASE_FILE"
     return 1
   fi
-  local first second
+  if [ ! -t 0 ] || [ ! -t 1 ]; then
+    msg "ERROR: LUKS passphrase required; set LUKS_PASSPHRASE_FILE to a mode-0600 file or run on a terminal"
+    return 1
+  fi
+  local first second file
   while true; do
     printf 'Enter LUKS passphrase for the encrypted volume: ' >&2
     IFS= read -rs first; printf '\n' >&2
@@ -31,7 +41,50 @@ luks_prompt_passphrase() {
       break
     fi
   done
-  export LUKS_PASSPHRASE="$first"
+  file="$(mktemp "${TMPDIR:-/tmp}/luks-passphrase.XXXXXX")" || return 1
+  if ! ( umask 077; printf '%s' "$first" >"$file" ); then
+    rm -f "$file"
+    msg "ERROR: unable to write the LUKS passphrase file"
+    return 1
+  fi
+  chmod 600 "$file"
+  # Deliberately NOT exported: the Phase-2 child receives only this path (via the
+  # 0600 config file) and reads the passphrase itself with luks_read_passphrase.
+  LUKS_PASSPHRASE_FILE="$file"
+}
+
+# luks_read_passphrase - print the passphrase from the LUKS_PASSPHRASE_FILE for
+# piping into cryptsetup --key-file -. Fails closed when the file is missing,
+# empty, or readable by group/other; the passphrase is never exported.
+# Parameters: none. Returns: zero and the passphrase on stdout, one otherwise.
+luks_read_passphrase() {
+  printf 'parameters=none\n' >&2
+  local file="${LUKS_PASSPHRASE_FILE:-}" perms
+  if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ] || [ ! -s "$file" ]; then
+    msg "ERROR: LUKS_PASSPHRASE_FILE must name a non-empty readable file"
+    printf '1\n' >&2
+    return 1
+  fi
+  perms="$(stat -c '%a' -- "$file" 2>/dev/null || true)"
+  if ! [[ "$perms" =~ ^[0-7]{3,4}$ ]] || (( (8#$perms) & 8#077 )); then
+    msg "ERROR: LUKS_PASSPHRASE_FILE must not be readable by group/other: $file"
+    printf '1\n' >&2
+    return 1
+  fi
+  cat -- "$file"
+  printf '0\n' >&2
+}
+
+# luks_shred_passphrase_file - remove the mode-0600 passphrase file once the
+# volume step has consumed it, and clear the path variable. Parameters: none.
+# Returns: zero always (best-effort cleanup).
+luks_shred_passphrase_file() {
+  local file="${LUKS_PASSPHRASE_FILE:-}"
+  if [ -n "$file" ] && [ -f "$file" ]; then
+    shred -u -- "$file" 2>/dev/null || rm -f -- "$file"
+  fi
+  unset LUKS_PASSPHRASE_FILE
+  return 0
 }
 
 # luks_prompt_target_device - interactively choose and confirm the destructive
@@ -73,7 +126,11 @@ luks_prompt_target_device() {
 # luks_collect_config - prompt for the target device and passphrase up front and,
 # when a destination file is given, write the resolved environment to it (mode
 # 0600). The master installer runs this with a terminal before Phase 2 and then
-# exports the values for the (stdin-detached) child run.
+# sources the file for the (stdin-detached) child run. The file carries
+# LUKS_PASSPHRASE_FILE — the PATH of the mode-0600 passphrase file, never the
+# passphrase itself — so the Phase-2 child reads the passphrase from disk and
+# feeds it to cryptsetup via stdin (--key-file -) without any process
+# environment ever holding the secret.
 luks_collect_config() {
   local outfile="${1:-}"
   luks_prompt_target_device || return 1
@@ -85,7 +142,7 @@ luks_collect_config() {
       printf 'export LUKS_CONFIRM_DEVICE=%q\n' "$LUKS_CONFIRM_DEVICE"
       printf 'export LUKS_ALLOW_FORMAT=%q\n' "${LUKS_ALLOW_FORMAT:-YES}"
       printf 'export LUKS_ALLOW_WIPE_SIGNATURES=%q\n' "${LUKS_ALLOW_WIPE_SIGNATURES:-YES}"
-      printf 'export LUKS_PASSPHRASE=%q\n' "$LUKS_PASSPHRASE"
+      printf 'export LUKS_PASSPHRASE_FILE=%q\n' "$LUKS_PASSPHRASE_FILE"
     } >"$outfile"
   )
 }
@@ -231,7 +288,7 @@ open_luks_mapping() {
   fi
 
   msg "Opening LUKS mapping $mapping_name with the pre-collected passphrase" >&2
-  printf '%s' "${LUKS_PASSPHRASE:-}" | cryptsetup open --key-file - "$device" "$mapping_name" || { printf '1\n' >&2; return 1; }
+  luks_read_passphrase | cryptsetup open --key-file - "$device" "$mapping_name" || { printf '1\n' >&2; return 1; }
   printf 'opened\n'
   printf '0\n' >&2
 }
@@ -270,10 +327,20 @@ persist_luks_mapping() {
   msg "Recorded $mapping_name in /etc/crypttab and /etc/fstab"
 }
 
-# configure_encrypted_volume - create or reuse one LUKS2/ext4 data volume.
+# configure_encrypted_volume - component entry point: run the volume step, then
+# shred the mode-0600 passphrase file so the secret never lingers on disk.
 # Parameters: none. Returns: zero after mounting, one on rejection or failure.
 configure_encrypted_volume() {
   printf 'parameters=none\n' >&2
+  local rc=0
+  luks_configure_volume_impl || rc=1
+  luks_shred_passphrase_file
+  return "$rc"
+}
+
+# luks_configure_volume_impl - create or reuse one LUKS2/ext4 data volume.
+# Parameters: none. Returns: zero after mounting, one on rejection or failure.
+luks_configure_volume_impl() {
   if ! is_root; then
     msg "ERROR: Encrypted-volume configuration requires sudo"
     printf '1\n' >&2
@@ -289,15 +356,19 @@ configure_encrypted_volume() {
   assert_safe_luks_target "$device" || { printf '1\n' >&2; return 1; }
   require_target_confirmation "$device" || { printf '1\n' >&2; return 1; }
 
-  # The passphrase is collected up front (luks_prompt_passphrase) so the format
-  # and open steps run non-interactively. Re-prompt here only as a fallback when
-  # a terminal is available; under the master installer it is already set.
+  # The passphrase is collected up front (luks_prompt_passphrase) into the
+  # mode-0600 LUKS_PASSPHRASE_FILE so the format and open steps run
+  # non-interactively. The file is read back with luks_read_passphrase and piped
+  # to cryptsetup --key-file -; it is never exported into any process
+  # environment. Under the master installer the Phase-2 child receives only the
+  # file path and reads the passphrase itself; re-prompt here only as a fallback
+  # when a terminal is available.
   luks_prompt_passphrase || { printf '1\n' >&2; return 1; }
 
   if ! cryptsetup isLuks "$device"; then
     require_format_confirmation "$device" || { printf '1\n' >&2; return 1; }
     msg "Formatting confirmed target as LUKS2: $device"
-    printf '%s' "$LUKS_PASSPHRASE" | cryptsetup luksFormat --type luks2 --batch-mode --key-file - "$device" || { printf '1\n' >&2; return 1; }
+    luks_read_passphrase | cryptsetup luksFormat --type luks2 --batch-mode --key-file - "$device" || { printf '1\n' >&2; return 1; }
   else
     msg "Reusing existing LUKS container: $device"
   fi
