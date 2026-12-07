@@ -64,17 +64,19 @@ def test_passphrase_collected_up_front_and_used_non_interactively() -> None:
     """The passphrase is prompted up front and fed to cryptsetup non-interactively.
 
     Under the master installer stdin is detached, so a mid-run cryptsetup prompt
-    would hang. The encrypted-volume step must collect LUKS_PASSPHRASE first and
-    pass it via --key-file -."""
+    would hang. The encrypted-volume step must collect the passphrase first into
+    the mode-0600 LUKS_PASSPHRASE_FILE and pass it via --key-file -."""
     implementation = read("lib/luks_configuration.sh")
     installer = read("install.sh")
 
     assert "luks_prompt_passphrase()" in implementation
-    assert "LUKS_PASSPHRASE" in implementation
+    assert "LUKS_PASSPHRASE_FILE" in implementation
     # Format and open must not prompt interactively.
     assert "--verify-passphrase" not in implementation
     assert "luksFormat --type luks2 --batch-mode --key-file -" in implementation
     assert "cryptsetup open --key-file -" in implementation
+    assert "luks_read_passphrase | cryptsetup open --key-file -" in implementation
+    assert "luks_read_passphrase | cryptsetup luksFormat" in implementation
     # Standalone installer prompts at the beginning when the volume is selected.
     assert "luks_selection_requests_volume" in installer
     assert "luks_prompt_passphrase" in installer
@@ -82,6 +84,33 @@ def test_passphrase_collected_up_front_and_used_non_interactively() -> None:
     assert "LUKS_PASSPHRASE" in readme
     assert "--key-file -" in readme
     assert "never accepts a passphrase through an environment variable" not in readme
+
+
+def test_passphrase_never_enters_the_process_environment() -> None:
+    """The passphrase may live only in a mode-0600 file piped to cryptsetup.
+
+    Exporting LUKS_PASSPHRASE would expose it through /proc/<pid>/environ to
+    every same-user process and to every Phase-2 child. The --collect-config
+    outfile must therefore carry only the LUKS_PASSPHRASE_FILE path, and the
+    child reads (then shreds) the 0600 file itself."""
+    implementation = read("lib/luks_configuration.sh")
+    installer = read("install.sh")
+    vm_check = read("tests/check_disposable_vm.sh")
+
+    for source in (implementation, installer, vm_check):
+        assert "export LUKS_PASSPHRASE=" not in source
+    assert '${LUKS_PASSPHRASE:-}' not in implementation
+    assert '"$LUKS_PASSPHRASE"' not in implementation
+    # The 0600 outfile exports only the path of the passphrase file.
+    assert "export LUKS_PASSPHRASE_FILE=" in implementation
+    assert "export LUKS_PASSPHRASE=%q" not in implementation
+    # cryptsetup receives the passphrase via stdin from the file only.
+    assert "luks_read_passphrase | cryptsetup" in implementation
+    # The file is created 0600, permission-checked, and shredded after use.
+    assert 'chmod 600 "$file"' in implementation
+    assert "& 8#077" in implementation
+    assert "shred -u" in implementation
+    assert "luks_shred_passphrase_file" in implementation
 
 
 def test_components_declare_repo_identity() -> None:

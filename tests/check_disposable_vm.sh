@@ -10,7 +10,12 @@ test -z "$(wipefs --no-act "$target")"
 cd "$1"
 export DEBIAN_FRONTEND=noninteractive
 export LUKS_TARGET_DEVICE="$target" LUKS_MAPPING_NAME=mtstack_fixture LUKS_MOUNT_POINT=/mnt/mtstack_fixture
-export LUKS_PASSPHRASE=disposable-test-only
+# The passphrase travels in a mode-0600 file (LUKS_PASSPHRASE_FILE), never in the
+# exported environment; the installer pipes it to cryptsetup via --key-file -.
+luks_passphrase_file="$(mktemp)"
+chmod 600 "$luks_passphrase_file"
+printf '%s' 'disposable-test-only' >"$luks_passphrase_file"
+export LUKS_PASSPHRASE_FILE="$luks_passphrase_file"
 bash install.sh --list-components > ~/components.log 2>&1
 grep -Fxq $'encrypted_volume\tConfigure an encrypted LUKS volume\toff' ~/components.log
 bash install.sh --default > ~/defaults.log 2>&1

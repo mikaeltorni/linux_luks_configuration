@@ -34,7 +34,9 @@ main() {
   # Ask for the target device and passphrase at the very beginning when the
   # encrypted volume is selected, mirroring the master installer, so the
   # (non-interactive) volume step never blocks for input later in the run.
-  # Both no-op when their LUKS_* env values are already provided.
+  # Both no-op when their LUKS_* env values are already provided; the
+  # passphrase lands in a mode-0600 file (LUKS_PASSPHRASE_FILE), never in the
+  # exported environment.
   if luks_selection_requests_volume "$@"; then
     luks_prompt_target_device || exit 1
     luks_prompt_passphrase || exit 1
@@ -51,7 +53,10 @@ case "${1:-}" in
   --collect-config)
     # Used by the master installer: prompt for the target device + passphrase on
     # the terminal it owns, write the resolved env to the given file, and exit
-    # without installing. The master then exports it for the Phase-2 child.
+    # without installing. The file carries LUKS_PASSPHRASE_FILE (the path of the
+    # mode-0600 passphrase file, never the passphrase), so the Phase-2 child
+    # reads the passphrase from disk itself instead of receiving it through the
+    # process environment.
     luks_collect_config "${2:-}"
     exit $?
     ;;
