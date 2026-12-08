@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: If you use Linux LUKS Configuration, please cite this repository.
+title: Linux LUKS Configuration
+type: software
+authors:
+- given-names: Mikael
+  family-names: Törni
+repository-code: https://github.com/mikaeltorni/linux_luks_configuration
+license: MIT
+abstract: Linux LUKS Configuration is a LUKS provisioning installer that provides opt-in encryption tools and explicit device
+  confirmation for Ubuntu administrators.
+keywords:
+- luks
+- cryptsetup
+- disk-encryption
