@@ -65,6 +65,37 @@ Optional `LUKS_MAPPING_NAME` and `LUKS_MOUNT_POINT` values default to
 container with an ext4 filesystem and idempotently records tagged entries in
 `/etc/crypttab` and `/etc/fstab`.
 
+### Resulting system changes
+
+`cryptsetup_tools` (default-off) installs exactly `cryptsetup`,
+`cryptsetup-initramfs`, `e2fsprogs`, and `util-linux`, and verifies the
+`cryptsetup`, `findmnt`, `lsblk`, `wipefs`, `blkid`, `mkfs.ext4`, and `mount`
+commands.
+
+`encrypted_volume` (default-off) runs `cryptsetup luksFormat --type luks2
+--batch-mode --key-file -` on the confirmed device, opens it as
+`/dev/mapper/<mapping>`, formats `mkfs.ext4 -L <mapping>`, and records:
+
+```text
+# /etc/crypttab
+<name> UUID=<uuid> none luks # linux_luks_configuration:<name>
+
+# /etc/fstab
+/dev/mapper/<name> <mount-point> ext4 defaults,nofail 0 2 # linux_luks_configuration:<name>
+```
+
+Both lines carry the `# linux_luks_configuration:<name>` tag, which is how the
+installer finds and replaces its own managed entries on re-runs. First run
+also saves pristine copies as `/etc/crypttab.linux_luks_configuration.bak` and
+`/etc/fstab.linux_luks_configuration.bak`. Detection uses
+`cryptsetup isLuks` on the requested device.
+
+The passphrase is read from the mode-0600 file named by `LUKS_PASSPHRASE_FILE`
+(passed to `cryptsetup --key-file -` and shredded afterward); on a terminal with
+no file set, the installer writes an interactive `mktemp /tmp/luks-passphrase.XXXXXX`
+file instead. The master installer's Phase-1 `--collect-config FILE` records
+only the `LUKS_PASSPHRASE_FILE` path — never the passphrase itself.
+
 ### No uninstall step, by design
 
 Neither component declares an uninstall function, and that is deliberate rather
