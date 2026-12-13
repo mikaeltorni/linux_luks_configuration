@@ -107,6 +107,38 @@ these ids therefore only clears the install receipt; removing a container,
 its `/etc/crypttab` / `/etc/fstab` entries, or the `cryptsetup` packages stays a
 deliberate manual act.
 
+### Using the encrypted volume
+
+At boot, the tagged `/etc/crypttab` entry (`<name> UUID=<uuid> none luks …`)
+makes systemd-cryptsetup prompt for the passphrase and open `/dev/mapper/<name>`;
+the tagged `/etc/fstab` entry (`defaults,nofail 0 2`) then mounts it at
+`LUKS_MOUNT_POINT` (default `/mnt/secure_data`). The third crypttab field is
+`none`, so no keyfile is used — unlock always needs the passphrase.
+
+Manual equivalents (e.g. after booting without the entry, or on another machine):
+
+```bash
+cryptsetup isLuks /dev/sdXN && echo "LUKS container present"
+cryptsetup luksUUID /dev/sdXN
+sudo cryptsetup open /dev/sdXN secure_data        # passphrase prompt
+sudo mount /dev/mapper/secure_data /mnt/secure_data
+# later:
+sudo umount /mnt/secure_data
+sudo cryptsetup close secure_data
+```
+
+The installer itself opens with `cryptsetup open --key-file -` (passphrase from
+the 0600 file), mounts, and on reconfigure closes again with `cryptsetup close`
+before re-provisioning. Detection is `cryptsetup isLuks` on the requested
+device plus the tagged entries in `/etc/crypttab` / `/etc/fstab`.
+
+Manual teardown of a provisioned volume (deliberately not automated): unmount,
+`cryptsetup close <name>`, delete the two tagged lines from `/etc/crypttab` and
+`/etc/fstab` (they carry the `# linux_luks_configuration:<name>` tag), then
+`cryptsetup luksErase` / `wipefs` on the device. The pristine pre-install copies
+remain at `/etc/crypttab.linux_luks_configuration.bak` and
+`/etc/fstab.linux_luks_configuration.bak`.
+
 ## Disposable-VM usage
 
 Review the source and attach a dedicated test disk before running anything.
