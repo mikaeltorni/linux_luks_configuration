@@ -192,6 +192,11 @@ The authors and copyright holders make no guarantees regarding security, reliabi
 
 This notice is intended to clarify the nature of the project and does not impose additional restrictions beyond the MIT License.
 
+## Requirements
+
+- **Tested on:** a disposable Ubuntu 24.04.5 LTS (x86_64) VM.
+- Ubuntu with `cryptsetup` (the `cryptsetup_tools` component installs it), root/sudo for provisioning, and verified independent backups — never run provisioning on a disk you cannot afford to lose
+
 ## Installer lifecycle
 
 Run these commands from this checkout. The component IDs printed by discovery
