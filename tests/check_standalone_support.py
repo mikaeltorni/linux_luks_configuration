@@ -67,18 +67,18 @@ else:
 # live in sibling support modules, so substring assertions search across all of
 # .installer-support, equally strict.
 PIN = '33d7d1306ec15a46ac11523c540008efc132af08'
-support_files = [path for path in sorted(support.rglob('*')) if path.is_file()]
+support_files = [path for path in sorted(support.rglob('*')) if path.is_file() and '__pycache__' not in path.parts]
 loader_source = (support / 'component_loader.sh').read_text()
 runtime_source = (support / 'component_runtime.sh').read_text()
 assert f'ISC_FUNCTIONS_PINNED_REF="{PIN}"' in loader_source, 'component_loader.sh must pin ISC_FUNCTIONS_PINNED_REF to the commit SHA'
 assert 'ISC_FUNCTIONS_REF="${ISC_FUNCTIONS_REF:-$ISC_FUNCTIONS_PINNED_REF}"' in loader_source, 'component_loader.sh must default ISC_FUNCTIONS_REF to the pinned commit SHA'
-assert any(PIN in path.read_text() for path in support_files), 'pinned ref not found in any .installer-support file'
+assert any(PIN in path.read_text(errors='replace') for path in support_files), 'pinned ref not found in any .installer-support file'
 assert '_isc_verify_file_sha256' in loader_source, 'loader must verify downloads against manifest.json'
-assert any('_isc_download_verified' in path.read_text() for path in support_files), 'support modules must download+verify the menu engine before sourcing'
+assert any('_isc_download_verified' in path.read_text(errors='replace') for path in support_files), 'support modules must download+verify the menu engine before sourcing'
 assert 'linux_installation_scripts_functions/${ref}/component_menu.sh' in runtime_source, 'runtime must build the menu download URL from the selected ref'
 assert 'ref="${ISC_FUNCTIONS_REF:-$ISC_FUNCTIONS_PINNED_REF}"' in runtime_source, 'runtime must default the menu ref to the pinned commit SHA'
-assert any(f'ISC_FUNCTIONS_PINNED_REF:-{PIN}' in path.read_text() for path in support.glob('component_runtime*.sh')), 'pinned ref not found in runtime support modules'
-assert any('_isc_verify_file_sha256 "$manifest"' in path.read_text() and 'component_menu.sh' in path.read_text() for path in support_files), 'runtime must sha256-verify the downloaded menu before sourcing'
+assert any(f'ISC_FUNCTIONS_PINNED_REF:-{PIN}' in path.read_text(errors='replace') for path in support.glob('component_runtime*.sh')), 'pinned ref not found in runtime support modules'
+assert any('_isc_verify_file_sha256 "$manifest"' in path.read_text(errors='replace') and 'component_menu.sh' in path.read_text(errors='replace') for path in support_files), 'runtime must sha256-verify the downloaded menu before sourcing'
 probe = r'''
 set -u
 SUPPORT="$1"
