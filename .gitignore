@@ -8,3 +8,4 @@ tests/__pycache__/
 .cursor/skills/programming-prompts/
 .cursor/rules/programming-prompts-always-on.mdc
 # END programming-prompts-cursor
+/tmp/
