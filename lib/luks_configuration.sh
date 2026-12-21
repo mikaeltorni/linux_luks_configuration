@@ -2,29 +2,29 @@
 # luks_configuration.sh - Guarded LUKS2 volume provisioning and persistence.
 #
 # Public component functions are called by installer/components.sh. Provisioning
-# requires LUKS_TARGET_DEVICE, LUKS_CONFIRM_DEVICE, and LUKS_ALLOW_FORMAT=YES for
+# requires LKS_TARGET_DEVICE, LKS_CONFIRM_DEVICE, and LKS_ALLOW_FORMAT=YES for
 # a new container. Existing signatures require the additional explicit
-# LUKS_ALLOW_WIPE_SIGNATURES=YES acknowledgement.
+# LKS_ALLOW_WIPE_SIGNATURES=YES acknowledgement.
 
 # luks_prompt_passphrase - Collect the LUKS passphrase once, up front, into a
-# mode-0600 file named by LUKS_PASSPHRASE_FILE (a plain shell variable, never
+# mode-0600 file named by LKS_PASSPHRASE_FILE (a plain shell variable, never
 # exported). The passphrase must not travel through the process environment:
 # /proc/<pid>/environ exposes exported variables to every same-user process and
 # to child processes. The volume step then formats/opens the device
 # non-interactively (cryptsetup --key-file - fed from that file), so a passphrase
 # prompt never appears mid-install when stdin is detached under the master
-# installer. No-op when LUKS_PASSPHRASE_FILE already names a readable file;
+# installer. No-op when LKS_PASSPHRASE_FILE already names a readable file;
 # errors when no terminal is available.
 luks_prompt_passphrase() {
-  if [ -n "${LUKS_PASSPHRASE_FILE:-}" ]; then
-    if [ -r "$LUKS_PASSPHRASE_FILE" ]; then
+  if [ -n "${LKS_PASSPHRASE_FILE:-}" ]; then
+    if [ -r "$LKS_PASSPHRASE_FILE" ]; then
       return 0
     fi
-    msg "ERROR: LUKS_PASSPHRASE_FILE is not a readable file: $LUKS_PASSPHRASE_FILE"
+    msg "ERROR: LKS_PASSPHRASE_FILE is not a readable file: $LKS_PASSPHRASE_FILE"
     return 1
   fi
   if [ ! -t 0 ] || [ ! -t 1 ]; then
-    msg "ERROR: LUKS passphrase required; set LUKS_PASSPHRASE_FILE to a mode-0600 file or run on a terminal"
+    msg "ERROR: LUKS passphrase required; set LKS_PASSPHRASE_FILE to a mode-0600 file or run on a terminal"
     return 1
   fi
   local first second file
@@ -50,24 +50,24 @@ luks_prompt_passphrase() {
   chmod 600 "$file"
   # Deliberately NOT exported: the Phase-2 child receives only this path (via the
   # 0600 config file) and reads the passphrase itself with luks_read_passphrase.
-  LUKS_PASSPHRASE_FILE="$file"
+  LKS_PASSPHRASE_FILE="$file"
 }
 
-# luks_read_passphrase - print the passphrase from the LUKS_PASSPHRASE_FILE for
+# luks_read_passphrase - print the passphrase from the LKS_PASSPHRASE_FILE for
 # piping into cryptsetup --key-file -. Fails closed when the file is missing,
 # empty, or readable by group/other; the passphrase is never exported.
 # Parameters: none. Returns: zero and the passphrase on stdout, one otherwise.
 luks_read_passphrase() {
   printf 'parameters=none\n' >&2
-  local file="${LUKS_PASSPHRASE_FILE:-}" perms
+  local file="${LKS_PASSPHRASE_FILE:-}" perms
   if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ] || [ ! -s "$file" ]; then
-    msg "ERROR: LUKS_PASSPHRASE_FILE must name a non-empty readable file"
+    msg "ERROR: LKS_PASSPHRASE_FILE must name a non-empty readable file"
     printf '1\n' >&2
     return 1
   fi
   perms="$(stat -c '%a' -- "$file" 2>/dev/null || true)"
   if ! [[ "$perms" =~ ^[0-7]{3,4}$ ]] || (( (8#$perms) & 8#077 )); then
-    msg "ERROR: LUKS_PASSPHRASE_FILE must not be readable by group/other: $file"
+    msg "ERROR: LKS_PASSPHRASE_FILE must not be readable by group/other: $file"
     printf '1\n' >&2
     return 1
   fi
@@ -79,24 +79,24 @@ luks_read_passphrase() {
 # volume step has consumed it, and clear the path variable. Parameters: none.
 # Returns: zero always (best-effort cleanup).
 luks_shred_passphrase_file() {
-  local file="${LUKS_PASSPHRASE_FILE:-}"
+  local file="${LKS_PASSPHRASE_FILE:-}"
   if [ -n "$file" ] && [ -f "$file" ]; then
     shred -u -- "$file" 2>/dev/null || rm -f -- "$file"
   fi
-  unset LUKS_PASSPHRASE_FILE
+  unset LKS_PASSPHRASE_FILE
   return 0
 }
 
 # luks_prompt_target_device - interactively choose and confirm the destructive
 # LUKS target device, exporting the env the volume step expects. No-op when
-# LUKS_TARGET_DEVICE is already provided (the scriptable, automation path). The
+# LKS_TARGET_DEVICE is already provided (the scriptable, automation path). The
 # target is never inferred: the operator must type the device path and re-type it
 # to confirm, satisfying the repository's explicit-target / exact-confirmation /
 # opt-in-format safety boundary. Requires a terminal.
 luks_prompt_target_device() {
-  [ -n "${LUKS_TARGET_DEVICE:-}" ] && return 0
+  [ -n "${LKS_TARGET_DEVICE:-}" ] && return 0
   if [ ! -t 0 ] || [ ! -t 1 ]; then
-    msg "ERROR: LUKS target device required; set LUKS_TARGET_DEVICE or run on a terminal"
+    msg "ERROR: LUKS target device required; set LKS_TARGET_DEVICE or run on a terminal"
     return 1
   fi
   printf 'Available block devices (the chosen target will be ERASED and encrypted):\n' >&2
@@ -117,17 +117,46 @@ luks_prompt_target_device() {
     fi
     printf 'Confirmation did not match; try again.\n' >&2
   done
-  export LUKS_TARGET_DEVICE="$device"
-  export LUKS_CONFIRM_DEVICE="$canonical"
-  export LUKS_ALLOW_FORMAT=YES
-  export LUKS_ALLOW_WIPE_SIGNATURES=YES
+  export LKS_TARGET_DEVICE="$device"
+  export LKS_CONFIRM_DEVICE="$canonical"
+  export LKS_ALLOW_FORMAT=YES
+  export LKS_ALLOW_WIPE_SIGNATURES=YES
+}
+
+# notice_existing_env_var - print a clear notice when VAR already exists in the
+#   current environment or in common system locations (shell rc files,
+#   /etc/environment, the systemd user environment), so writing/exporting the
+#   installer's LKS_* variables is transparent about any pre-existing value.
+#   Args: $1 - variable name. Returns: 0 (always; notices are informational).
+notice_existing_env_var() {
+  local var="${1:-}" value="" where="" home="${TARGET_HOME:-${HOME:-}}" rc
+  [ -n "$var" ] || return 0
+  if [ -n "${!var+x}" ]; then
+    value="${!var}"; where="current environment"
+  else
+    for rc in "$home/.bashrc" "$home/.profile" "$home/.zshrc" /etc/environment; do
+      if [ -f "$rc" ] && grep -Eq "^[[:space:]]*(export[[:space:]]+)?${var}=" "$rc"; then
+        value="$(grep -E "^[[:space:]]*(export[[:space:]]+)?${var}=" "$rc" | tail -n 1 | cut -d= -f2-)"
+        where="$rc"; break
+      fi
+    done
+    if [ -z "$where" ] && command -v systemctl >/dev/null 2>&1 \
+       && systemctl --user show-environment 2>/dev/null | grep -q "^${var}="; then
+      value="$(systemctl --user show-environment 2>/dev/null | grep "^${var}=" | cut -d= -f2-)"
+      where="systemctl --user show-environment"
+    fi
+  fi
+  if [ -n "$where" ]; then
+    msg "Notice: ${var} already exists in ${where} (current value: ${value}) - the installer will overwrite/keep it"
+  fi
+  return 0
 }
 
 # luks_collect_config - prompt for the target device and passphrase up front and,
 # when a destination file is given, write the resolved environment to it (mode
 # 0600). The master installer runs this with a terminal before Phase 2 and then
 # sources the file for the (stdin-detached) child run. The file carries
-# LUKS_PASSPHRASE_FILE — the PATH of the mode-0600 passphrase file, never the
+# LKS_PASSPHRASE_FILE — the PATH of the mode-0600 passphrase file, never the
 # passphrase itself — so the Phase-2 child reads the passphrase from disk and
 # feeds it to cryptsetup via stdin (--key-file -) without any process
 # environment ever holding the secret.
@@ -135,14 +164,20 @@ luks_collect_config() {
   local outfile="${1:-}"
   luks_prompt_target_device || return 1
   luks_prompt_passphrase || return 1
+  # The resolved LKS_* values below are exported into the outfile the Phase-2
+  # child sources; say so when any of them already exists on this system.
+  local var
+  for var in LKS_TARGET_DEVICE LKS_CONFIRM_DEVICE LKS_ALLOW_FORMAT LKS_ALLOW_WIPE_SIGNATURES LKS_PASSPHRASE_FILE; do
+    notice_existing_env_var "$var"
+  done
   [ -z "$outfile" ] && return 0
   ( umask 077
     {
-      printf 'export LUKS_TARGET_DEVICE=%q\n' "$LUKS_TARGET_DEVICE"
-      printf 'export LUKS_CONFIRM_DEVICE=%q\n' "$LUKS_CONFIRM_DEVICE"
-      printf 'export LUKS_ALLOW_FORMAT=%q\n' "${LUKS_ALLOW_FORMAT:-YES}"
-      printf 'export LUKS_ALLOW_WIPE_SIGNATURES=%q\n' "${LUKS_ALLOW_WIPE_SIGNATURES:-YES}"
-      printf 'export LUKS_PASSPHRASE_FILE=%q\n' "$LUKS_PASSPHRASE_FILE"
+      printf 'export LKS_TARGET_DEVICE=%q\n' "$LKS_TARGET_DEVICE"
+      printf 'export LKS_CONFIRM_DEVICE=%q\n' "$LKS_CONFIRM_DEVICE"
+      printf 'export LKS_ALLOW_FORMAT=%q\n' "${LKS_ALLOW_FORMAT:-YES}"
+      printf 'export LKS_ALLOW_WIPE_SIGNATURES=%q\n' "${LKS_ALLOW_WIPE_SIGNATURES:-YES}"
+      printf 'export LKS_PASSPHRASE_FILE=%q\n' "$LKS_PASSPHRASE_FILE"
     } >"$outfile"
   )
 }
@@ -176,9 +211,9 @@ require_luks_commands() {
 
 # canonical_luks_device - print and validate the explicitly configured device.
 canonical_luks_device() {
-  local requested="${LUKS_TARGET_DEVICE:-}"
+  local requested="${LKS_TARGET_DEVICE:-}"
   if [ -z "$requested" ]; then
-    msg "ERROR: LUKS_TARGET_DEVICE must name the disposable-VM test device"
+    msg "ERROR: LKS_TARGET_DEVICE must name the disposable-VM test device"
     return 1
   fi
 
@@ -225,11 +260,11 @@ assert_safe_luks_target() {
 validate_luks_options() {
   local mapping_name="$1" mount_point="$2"
   if [[ ! "$mapping_name" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]{0,126}$ ]]; then
-    msg "ERROR: LUKS_MAPPING_NAME must contain only safe mapper-name characters"
+    msg "ERROR: LKS_MAPPING_NAME must contain only safe mapper-name characters"
     return 1
   fi
   if [[ "$mount_point" != /* || "$mount_point" == "/" || "$mount_point" =~ [[:space:]] ]]; then
-    msg "ERROR: LUKS_MOUNT_POINT must be an absolute non-root path without whitespace"
+    msg "ERROR: LKS_MOUNT_POINT must be an absolute non-root path without whitespace"
     return 1
   fi
 }
@@ -239,20 +274,20 @@ validate_luks_options() {
 require_format_confirmation() {
   printf 'device=%s\n' "$1" >&2
   local device="$1" signatures
-  if [ "${LUKS_ALLOW_FORMAT:-}" != "YES" ]; then
-    msg "ERROR: Set LUKS_ALLOW_FORMAT=YES to acknowledge destructive formatting"
+  if [ "${LKS_ALLOW_FORMAT:-}" != "YES" ]; then
+    msg "ERROR: Set LKS_ALLOW_FORMAT=YES to acknowledge destructive formatting"
     printf '1\n' >&2
     return 1
   fi
-  if [ "${LUKS_CONFIRM_DEVICE:-}" != "$device" ]; then
-    msg "ERROR: LUKS_CONFIRM_DEVICE must exactly equal the canonical target: $device"
+  if [ "${LKS_CONFIRM_DEVICE:-}" != "$device" ]; then
+    msg "ERROR: LKS_CONFIRM_DEVICE must exactly equal the canonical target: $device"
     printf '1\n' >&2
     return 1
   fi
 
   signatures="$(wipefs --no-act "$device")" || { printf '1\n' >&2; return 1; }
-  if [ -n "$signatures" ] && [ "${LUKS_ALLOW_WIPE_SIGNATURES:-}" != "YES" ]; then
-    msg "ERROR: Existing signatures detected; set LUKS_ALLOW_WIPE_SIGNATURES=YES after review"
+  if [ -n "$signatures" ] && [ "${LKS_ALLOW_WIPE_SIGNATURES:-}" != "YES" ]; then
+    msg "ERROR: Existing signatures detected; set LKS_ALLOW_WIPE_SIGNATURES=YES after review"
     printf '1\n' >&2
     return 1
   fi
@@ -262,9 +297,9 @@ require_format_confirmation() {
 # require_target_confirmation - require the canonical device for every volume action.
 # Args: $1 canonical block-device path.
 require_target_confirmation() {
-  local device="$1" confirmation="${LUKS_CONFIRM_DEVICE:-}"
+  local device="$1" confirmation="${LKS_CONFIRM_DEVICE:-}"
   if [ "$confirmation" != "$device" ]; then
-    msg "ERROR: LUKS_CONFIRM_DEVICE must exactly equal the canonical target: $device"
+    msg "ERROR: LKS_CONFIRM_DEVICE must exactly equal the canonical target: $device"
     return 1
   fi
 }
@@ -350,14 +385,14 @@ luks_configure_volume_impl() {
   require_luks_commands || { printf '1\n' >&2; return 1; }
   local device mapping_name mount_point mapping_state filesystem probe_status=0
   device="$(canonical_luks_device)" || { printf '1\n' >&2; return 1; }
-  mapping_name="${LUKS_MAPPING_NAME:-secure_data}"
-  mount_point="${LUKS_MOUNT_POINT:-/mnt/secure_data}"
+  mapping_name="${LKS_MAPPING_NAME:-secure_data}"
+  mount_point="${LKS_MOUNT_POINT:-/mnt/secure_data}"
   validate_luks_options "$mapping_name" "$mount_point" || { printf '1\n' >&2; return 1; }
   assert_safe_luks_target "$device" || { printf '1\n' >&2; return 1; }
   require_target_confirmation "$device" || { printf '1\n' >&2; return 1; }
 
   # The passphrase is collected up front (luks_prompt_passphrase) into the
-  # mode-0600 LUKS_PASSPHRASE_FILE so the format and open steps run
+  # mode-0600 LKS_PASSPHRASE_FILE so the format and open steps run
   # non-interactively. The file is read back with luks_read_passphrase and piped
   # to cryptsetup --key-file -; it is never exported into any process
   # environment. Under the master installer the Phase-2 child receives only the
@@ -410,7 +445,7 @@ luks_configure_volume_impl() {
 
 # detect_encrypted_volume - detect only an explicitly named existing LUKS target.
 detect_encrypted_volume() {
-  local requested="${LUKS_TARGET_DEVICE:-}"
+  local requested="${LKS_TARGET_DEVICE:-}"
   command -v cryptsetup >/dev/null 2>&1 && \
     [ -n "$requested" ] && [ -b "$requested" ] && cryptsetup isLuks "$requested"
 }

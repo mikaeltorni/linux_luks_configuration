@@ -54,13 +54,13 @@ device in the running root filesystem's block-device ancestry. Every volume
 action requires the exact canonical device confirmation. A new container also
 requires the formatting acknowledgements below:
 
-- `LUKS_TARGET_DEVICE` — the test block device.
-- `LUKS_CONFIRM_DEVICE` — the exact canonical path of that same device.
-- `LUKS_ALLOW_FORMAT=YES` — acknowledgement that formatting destroys data.
-- `LUKS_ALLOW_WIPE_SIGNATURES=YES` — additionally required when signatures
+- `LKS_TARGET_DEVICE` — the test block device.
+- `LKS_CONFIRM_DEVICE` — the exact canonical path of that same device.
+- `LKS_ALLOW_FORMAT=YES` — acknowledgement that formatting destroys data.
+- `LKS_ALLOW_WIPE_SIGNATURES=YES` — additionally required when signatures
   already exist on the target.
 
-Optional `LUKS_MAPPING_NAME` and `LUKS_MOUNT_POINT` values default to
+Optional `LKS_MAPPING_NAME` and `LKS_MOUNT_POINT` values default to
 `secure_data` and `/mnt/secure_data`. Successful provisioning creates a LUKS2
 container with an ext4 filesystem and idempotently records tagged entries in
 `/etc/crypttab` and `/etc/fstab`.
@@ -90,11 +90,11 @@ also saves pristine copies as `/etc/crypttab.linux_luks_configuration.bak` and
 `/etc/fstab.linux_luks_configuration.bak`. Detection uses
 `cryptsetup isLuks` on the requested device.
 
-The passphrase is read from the mode-0600 file named by `LUKS_PASSPHRASE_FILE`
+The passphrase is read from the mode-0600 file named by `LKS_PASSPHRASE_FILE`
 (passed to `cryptsetup --key-file -` and shredded afterward); on a terminal with
 no file set, the installer writes an interactive `mktemp /tmp/luks-passphrase.XXXXXX`
 file instead. The master installer's Phase-1 `--collect-config FILE` records
-only the `LUKS_PASSPHRASE_FILE` path — never the passphrase itself.
+only the `LKS_PASSPHRASE_FILE` path — never the passphrase itself.
 
 ### No uninstall step, by design
 
@@ -112,7 +112,7 @@ deliberate manual act.
 At boot, the tagged `/etc/crypttab` entry (`<name> UUID=<uuid> none luks …`)
 makes systemd-cryptsetup prompt for the passphrase and open `/dev/mapper/<name>`;
 the tagged `/etc/fstab` entry (`defaults,nofail 0 2`) then mounts it at
-`LUKS_MOUNT_POINT` (default `/mnt/secure_data`). The third crypttab field is
+`LKS_MOUNT_POINT` (default `/mnt/secure_data`). The third crypttab field is
 `none`, so no keyfile is used — unlock always needs the passphrase.
 
 Manual equivalents (e.g. after booting without the entry, or on another machine):
@@ -145,12 +145,12 @@ Review the source and attach a dedicated test disk before running anything.
 Then select `cryptsetup_tools` and `encrypted_volume` through the component
 menu, or invoke the selected components directly with the required environment
 values. The installer collects the passphrase up front (`luks_prompt_passphrase`
-or `--collect-config`) into a mode-0600 file named by `LUKS_PASSPHRASE_FILE` —
+or `--collect-config`) into a mode-0600 file named by `LKS_PASSPHRASE_FILE` —
 the passphrase is never exported into the process environment, where
 `/proc/<pid>/environ` and child processes could expose it — and feeds it to
 `cryptsetup` non-interactively with `--key-file -`, so a detached-stdin master
 run cannot hang on a mid-run prompt. The master's `--collect-config` outfile
-carries only the `LUKS_PASSPHRASE_FILE` path; the Phase-2 child reads the
+carries only the `LKS_PASSPHRASE_FILE` path; the Phase-2 child reads the
 0600 file itself and shreds it once the volume step has consumed it.
 
 The VM-only regression is `sudo bash tests/check_disposable_vm.sh "$PWD"`.
@@ -159,6 +159,23 @@ It expects the disposable guest hostname and cloud-init instance ID
 `mtstack-luks-fixture`, and Ubuntu package access. It exercises default-off
 selection, required consent, detection, reconfiguring a closed volume, and
 receipt removal while checking that the volume data survives.
+
+## Environment variables
+
+All installer knobs are read from the environment (never written into shell rc
+files, `/etc/environment`, or systemd units — the passphrase in particular is
+deliberately never exported). Each is consumed by `lib/luks_configuration.sh`
+(and `install.sh` for the collect-config handoff):
+
+| Variable | Default | Meaning | Where read |
+| --- | --- | --- | --- |
+| `LKS_PASSPHRASE_FILE` | _(prompted)_ | Mode-0600 file holding the LUKS passphrase; the master's `--collect-config` outfile exports only this path | `lib/luks_configuration.sh` (`luks_prompt_passphrase`, `luks_read_passphrase`), `install.sh`, `tests/check_disposable_vm.sh` |
+| `LKS_TARGET_DEVICE` | _(prompted)_ | Block device to provision (`/dev/...`); must be a block device, not mounted, not the running root | `lib/luks_configuration.sh`, `tests/check_disposable_vm.sh` |
+| `LKS_ALLOW_FORMAT` | unset (must be `YES`) | Explicit acknowledgement that provisioning may format the target device | `lib/luks_configuration.sh` |
+| `LKS_ALLOW_WIPE_SIGNATURES` | unset (must be `YES`) | Explicit acknowledgement that existing filesystem signatures may be wiped | `lib/luks_configuration.sh` |
+| `LKS_CONFIRM_DEVICE` | unset | Must exactly equal `LKS_TARGET_DEVICE` as a second, separately named confirmation | `lib/luks_configuration.sh` |
+| `LKS_MAPPING_NAME` | `secure_data` | Device-mapper name (`/dev/mapper/<name>`) and crypttab/fstab tag | `lib/luks_configuration.sh` |
+| `LKS_MOUNT_POINT` | `/mnt/secure_data` | Mount point for the opened volume (fstab entry) | `lib/luks_configuration.sh` |
 
 ## Frequently asked questions
 
