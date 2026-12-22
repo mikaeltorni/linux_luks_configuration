@@ -373,6 +373,18 @@ configure_encrypted_volume() {
   return "$rc"
 }
 
+# luks_close_new_mapping - close a mapping after a failed step, only if this run opened it.
+# Parameters: $1 - state printed by open_luks_mapping; $2 - mapping name.
+# Returns: zero when closed or left open for its earlier owner, one when closing fails.
+luks_close_new_mapping() {
+  printf 'mapping_state=%s mapping_name=%s\n' "$1" "$2" >&2
+  local mapping_state="$1" mapping_name="$2"
+  if [ "$mapping_state" = "opened" ]; then
+    cryptsetup close "$mapping_name" || { printf '1\n' >&2; return 1; }
+  fi
+  printf '0\n' >&2
+}
+
 # luks_configure_volume_impl - create or reuse one LUKS2/ext4 data volume.
 # Parameters: none. Returns: zero after mounting, one on rejection or failure.
 luks_configure_volume_impl() {
@@ -412,20 +424,20 @@ luks_configure_volume_impl() {
   filesystem="$(blkid -p -o value -s TYPE "/dev/mapper/$mapping_name")" || probe_status=$?
   if (( probe_status != 0 && probe_status != 2 )); then
     msg "ERROR: Unable to identify the filesystem in $mapping_name"
-    [ "$mapping_state" = "opened" ] && cryptsetup close "$mapping_name"
+    luks_close_new_mapping "$mapping_state" "$mapping_name"
     printf '1\n' >&2
     return 1
   fi
   if [ -z "$filesystem" ]; then
     msg "Creating ext4 filesystem inside $mapping_name"
     if ! mkfs.ext4 -L "$mapping_name" "/dev/mapper/$mapping_name"; then
-      [ "$mapping_state" = "opened" ] && cryptsetup close "$mapping_name"
+      luks_close_new_mapping "$mapping_state" "$mapping_name"
       printf '1\n' >&2
       return 1
     fi
   elif [ "$filesystem" != "ext4" ]; then
     msg "ERROR: Existing mapped filesystem is $filesystem, expected ext4"
-    [ "$mapping_state" = "opened" ] && cryptsetup close "$mapping_name"
+    luks_close_new_mapping "$mapping_state" "$mapping_name"
     printf '1\n' >&2
     return 1
   fi
@@ -434,7 +446,7 @@ luks_configure_volume_impl() {
   install -d -m 0755 "$mount_point" || { printf '1\n' >&2; return 1; }
   if ! findmnt -rn "$mount_point" >/dev/null; then
     if ! mount "/dev/mapper/$mapping_name" "$mount_point"; then
-      [ "$mapping_state" = "opened" ] && cryptsetup close "$mapping_name"
+      luks_close_new_mapping "$mapping_state" "$mapping_name"
       printf '1\n' >&2
       return 1
     fi

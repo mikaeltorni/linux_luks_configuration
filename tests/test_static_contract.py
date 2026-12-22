@@ -157,3 +157,20 @@ def test_missing_uninstall_steps_are_documented_as_deliberate() -> None:
     assert "No uninstall step, by design" in readme
     for component_id in (row[0] for row in rows):
         assert f"`{component_id}`" in readme
+
+
+def test_failed_steps_close_only_new_mappings() -> None:
+    """One rule closes mappings after failure, and only those this run opened.
+
+    Parameters: none.
+
+    Returns: None.
+    """
+    print("parameters=none")
+    implementation = read("lib/luks_configuration.sh")
+    assert implementation.count("cryptsetup close") == 1
+    helper = implementation.split("luks_close_new_mapping() {", 1)[1].split("\n}", 1)[0]
+    assert 'if [ "$mapping_state" = "opened" ]; then' in helper
+    assert "cryptsetup close" in helper
+    assert implementation.count('luks_close_new_mapping "$mapping_state" "$mapping_name"') == 4
+    print(None)
