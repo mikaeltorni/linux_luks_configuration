@@ -174,3 +174,33 @@ def test_failed_steps_close_only_new_mappings() -> None:
     assert "cryptsetup close" in helper
     assert implementation.count('luks_close_new_mapping "$mapping_state" "$mapping_name"') == 4
     print(None)
+
+
+def test_passphrase_errors_never_reach_the_disk_key() -> None:
+    """The passphrase file is validated before formatting, with errors on stderr.
+
+    Parameters: none.
+    Returns: None.
+    """
+    print("parameters=none")
+    implementation = read("lib/luks_configuration.sh")
+
+    def body(name: str) -> str:
+        """Extract one shell function body.
+
+        Parameters: name - shell function name.
+        Returns: the text between its opening and closing lines.
+        """
+        print(f"name={name}")
+        result = implementation.split(f"\n{name}() {{\n", 1)[1].split("\n}\n", 1)[0]
+        print(result)
+        return result
+
+    errors = [line for line in body("luks_validate_passphrase_file").splitlines() if "msg " in line]
+    assert errors and all(line.endswith(">&2") for line in errors)
+    assert "msg " not in body("luks_read_passphrase")
+    assert "luks_validate_passphrase_file ||" in body("luks_read_passphrase")
+    assert "luks_validate_passphrase_file" in body("luks_prompt_passphrase")
+    volume = body("luks_configure_volume_impl")
+    assert volume.index("luks_prompt_passphrase ||") < volume.index("cryptsetup luksFormat")
+    print(None)

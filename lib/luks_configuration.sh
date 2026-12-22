@@ -13,15 +13,12 @@
 # to child processes. The volume step then formats/opens the device
 # non-interactively (cryptsetup --key-file - fed from that file), so a passphrase
 # prompt never appears mid-install when stdin is detached under the master
-# installer. No-op when LKS_PASSPHRASE_FILE already names a readable file;
+# installer. Only validates the file when LKS_PASSPHRASE_FILE is already set;
 # errors when no terminal is available.
 luks_prompt_passphrase() {
   if [ -n "${LKS_PASSPHRASE_FILE:-}" ]; then
-    if [ -r "$LKS_PASSPHRASE_FILE" ]; then
-      return 0
-    fi
-    msg "ERROR: LKS_PASSPHRASE_FILE is not a readable file: $LKS_PASSPHRASE_FILE"
-    return 1
+    luks_validate_passphrase_file
+    return
   fi
   if [ ! -t 0 ] || [ ! -t 1 ]; then
     msg "ERROR: LUKS passphrase required; set LKS_PASSPHRASE_FILE to a mode-0600 file or run on a terminal"
@@ -53,25 +50,35 @@ luks_prompt_passphrase() {
   LKS_PASSPHRASE_FILE="$file"
 }
 
-# luks_read_passphrase - print the passphrase from the LKS_PASSPHRASE_FILE for
-# piping into cryptsetup --key-file -. Fails closed when the file is missing,
-# empty, or readable by group/other; the passphrase is never exported.
-# Parameters: none. Returns: zero and the passphrase on stdout, one otherwise.
-luks_read_passphrase() {
+# luks_validate_passphrase_file - accept only a non-empty regular passphrase file
+# that group and others cannot access. Errors go to stderr because callers pipe
+# or capture stdout, where an error message could become the disk key.
+# Parameters: none. Returns: zero when the file is usable, one otherwise.
+luks_validate_passphrase_file() {
   printf 'parameters=none\n' >&2
   local file="${LKS_PASSPHRASE_FILE:-}" perms
   if [ -z "$file" ] || [ ! -f "$file" ] || [ ! -r "$file" ] || [ ! -s "$file" ]; then
-    msg "ERROR: LKS_PASSPHRASE_FILE must name a non-empty readable file"
+    msg "ERROR: LKS_PASSPHRASE_FILE must name a non-empty readable file" >&2
     printf '1\n' >&2
     return 1
   fi
   perms="$(stat -c '%a' -- "$file" 2>/dev/null || true)"
   if ! [[ "$perms" =~ ^[0-7]{3,4}$ ]] || (( (8#$perms) & 8#077 )); then
-    msg "ERROR: LKS_PASSPHRASE_FILE must not be readable by group/other: $file"
+    msg "ERROR: LKS_PASSPHRASE_FILE must not be accessible by group/other: $file" >&2
     printf '1\n' >&2
     return 1
   fi
-  cat -- "$file"
+  printf '0\n' >&2
+}
+
+# luks_read_passphrase - print the passphrase from the LKS_PASSPHRASE_FILE for
+# piping into cryptsetup --key-file -. Prints nothing on stdout when the file is
+# rejected; the passphrase is never exported.
+# Parameters: none. Returns: zero and the passphrase on stdout, one otherwise.
+luks_read_passphrase() {
+  printf 'parameters=none\n' >&2
+  luks_validate_passphrase_file || { printf '1\n' >&2; return 1; }
+  cat -- "$LKS_PASSPHRASE_FILE" || { printf '1\n' >&2; return 1; }
   printf '0\n' >&2
 }
 
