@@ -138,6 +138,14 @@ Only the device you name and confirm. The installer never picks one for you. Tes
 
 No. Uninstalling only clears the installer's record. Removing or recovering a volume is a manual task.
 
+### Do I need to log out or restart?
+
+Not to use the volume: the installer opens and mounts it straight away. Restart once anyway, before you store anything on it, to check that Ubuntu asks for the passphrase and mounts it.
+
+### Does the installer back up my encryption header or passphrase?
+
+No. **If the LUKS header at the start of the device is damaged, or you lose the passphrase, the data is gone.** Keep the passphrase somewhere safe, and keep separate backups of the files themselves. The installer only backs up `/etc/crypttab` and `/etc/fstab`, once, before its first change.
+
 ### Why does the installer refuse my device?
 
 The device may be mounted, be part of the running system, or not match the confirmed path. In a run without questions, `LKS_ALLOW_FORMAT=YES` may also be missing. Read the `ERROR` line, and do not work around the check until you are certain which device you are using.

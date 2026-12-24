@@ -22,6 +22,19 @@ deliberately never exported). Each is consumed by `lib/luks_configuration.sh`
 | `LKS_MOUNT_POINT` | `/mnt/secure_data` | Mount point for the opened volume (fstab entry) | `lib/luks_configuration.sh` |
 
 
+### Temporary files and installer logs
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `TMPDIR` | `/tmp` | Folder for the temporary passphrase file created when you type the passphrase; the installer destroys that file after use |
+| `ISC_LOG_DIR` | `.log` in this checkout | Folder for the installer log |
+| `ISC_LOG_NAME` | `installer_components.log` | Log file name |
+| `ISC_LOG_LEVEL` | `debug` | Least important message to log: `verbose`, `debug`, `info`, `warn` or `error` |
+
+Because the installer runs with `sudo`, put variables after `sudo`, for example
+`sudo ISC_LOG_LEVEL=info bash install.sh --select cryptsetup_tools`. Variables you
+only exported in your shell are normally not passed on by `sudo`.
+
 ## Installer lifecycle
 
 Run these commands from this checkout. The component IDs printed by discovery
